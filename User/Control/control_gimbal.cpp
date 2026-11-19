@@ -17,7 +17,10 @@ void Gimbal_Init(Class_Motor_DM_Normal &yaw, const Gimbal_Config &settings)
     last_service_ms = 0U - 20U;
 }
 
-
+// 更新云台控制状态，处理使能、反馈、软件保护和目标角度计算。
+//param command 云台控制命令
+//param now_ms 毫秒时间，用于判断超时
+//param dt_s 距离上次控制过去了多少秒，用于积分
 void Gimbal_Update(const Gimbal_Command &command, uint32_t now_ms, float dt_s)
 {
     if (yaw_motor == nullptr) return;
@@ -31,6 +34,7 @@ void Gimbal_Update(const Gimbal_Command &command, uint32_t now_ms, float dt_s)
     bool service_due = (uint32_t)(now_ms - last_service_ms) >= 20U;
 
     bool was_active = enabling || running;
+    // 失能时清除运行状态，并在首次有效反馈时记录初始角度。
     if (!command.enabled)
     {
         enabling = running = fault_latched = false;
@@ -44,11 +48,11 @@ void Gimbal_Update(const Gimbal_Command &command, uint32_t now_ms, float dt_s)
     else if (!fresh || error || !origin_set || dt_s > 0.02f)
         fault_latched = true;
 
-    // 软件保护不能替代机械限位。
+    // 检查云台是否超出允许的运动范围。
     if (command.enabled && fresh && origin_set &&
         Math_Abs(feedback.Now_Angle - origin_rad) > config.travel_rad + 0.05f)
         fault_latched = true;
-
+    // 失能或故障锁定时退出控制。
     if (!command.enabled || fault_latched)
     {
         enabling = running = false;
@@ -61,6 +65,7 @@ void Gimbal_Update(const Gimbal_Command &command, uint32_t now_ms, float dt_s)
         return;
     }
 
+    // 未运行时依次处理使能、等待和接管。   
     if (!running)
     {
         if (!enabling)
@@ -95,13 +100,13 @@ void Gimbal_Update(const Gimbal_Command &command, uint32_t now_ms, float dt_s)
         yaw_motor->CAN_Send_Exit();
         return;
     }
-
-    float rate = command.yaw_rate_rad_s;
+    //真正的目标计算
+    float rate = command.yaw_rate_rad_s;//这个是app层算下来的
     Math_Constrain(&rate, -config.rate_max_rad_s, config.rate_max_rad_s);
     target_rad += rate * dt_s;
     Math_Constrain(&target_rad, origin_rad - config.travel_rad, origin_rad + config.travel_rad);
     Math_Constrain(&target_rad, -yaw_motor->Get_Angle_Max(), yaw_motor->Get_Angle_Max());
-
+    // 更新设备对象，最后再发送控制指令。
     yaw_motor->Set_Control_Angle(target_rad);
     yaw_motor->Set_Control_Omega(0.0f);
     yaw_motor->Set_Control_Torque(0.0f);

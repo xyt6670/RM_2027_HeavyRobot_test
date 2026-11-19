@@ -417,9 +417,21 @@ protected:
  * @brief Reusable, C620无刷电调, 自带电流环, 单片机控制输出电流
  *
  */
+/* C620一致反馈快照：角速度为减速箱输出轴 rad/s。 */
+struct Struct_Motor_DJI_C620_Feedback
+{
+    Struct_Motor_DJI_Rx_Data data;
+    uint32_t last_rx_ms;
+    bool has_feedback;
+};
+/* 仅发送同一CAN上ID1~4的共享0x200；唯一负责人是Chassis_Update。 */
+uint8_t DJI_C620_SendGroup_1_4(CAN_HandleTypeDef *hcan);
+
 class Class_Motor_DJI_C620
 {
 public:
+    void GetSnapshot(Struct_Motor_DJI_C620_Feedback &feedback);
+    void Stop(); // 清目标、PID和自己的两个发送字节；此函数不发CAN。
     // PID角度环控制
     Class_PID PID_Angle;
     // PID角速度环控制
@@ -480,6 +492,8 @@ public:
     void TIM_Power_Limit_After_Calculate_PeriodElapsedCallback();
 
 protected:
+    uint32_t Last_Rx_ms = 0;
+    bool Has_Feedback = false;
     // 初始化相关变量
 
     // 绑定的CAN
@@ -487,7 +501,7 @@ protected:
     // 收数据绑定的CAN ID, C6系列0x201~0x208, GM系列0x205~0x20b
     Enum_Motor_DJI_ID CAN_Rx_ID;
     // 发送缓存区
-    uint8_t *Tx_Data;
+    uint8_t *Tx_Data = nullptr;
     // 减速比, 默认带减速箱
     float Gearbox_Rate;
     // 是否开启功率控制
@@ -550,7 +564,7 @@ protected:
 
     // 内部函数
 
-    void Data_Process();
+    void Data_Process(const uint8_t *data);
 
     void PID_Calculate();
 

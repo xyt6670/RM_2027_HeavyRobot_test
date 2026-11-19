@@ -12,6 +12,12 @@
 /* Includes ------------------------------------------------------------------*/
 
 #include "control_alg_pid.h"
+
+void Class_PID::Reset()
+{
+    Pre_Now = Pre_Target = Pre_Out = Pre_Error = 0.0f;
+    Out = Target = Now = Integral_Error = 0.0f;
+}
 /*
  * 【中文导读 4/5：PID计算器】本文件不配置 CAN，也不发送报文。
  * Class_PID 是类型；电机类中的 PID_Angle、PID_Omega 是两个独立的 PID 对象。

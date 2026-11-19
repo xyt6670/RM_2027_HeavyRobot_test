@@ -1,5 +1,27 @@
 #ifndef APP_CONFIG_H
 #define APP_CONFIG_H
+#define APP_LAB_YAW 1
+#define APP_LAB_CHASSIS 2
+#ifndef APP_LAB_TARGET
+#define APP_LAB_TARGET APP_LAB_CHASSIS
+#endif
+#if APP_LAB_TARGET != APP_LAB_YAW && APP_LAB_TARGET != APP_LAB_CHASSIS
+#error Unsupported APP_LAB_TARGET
+#endif
+
+/* 底盘独立练习：不初始化、不发送云台及发射机构命令。 */
+#define APP_CHASSIS_CAN_HANDLE hcan1
+#define APP_CHASSIS_WHEEL_RADIUS_M 0.150f /* 来自老英雄，须按实物核对半径！ */
+#define APP_CHASSIS_GEARBOX_RATIO (3591.0f / 187.0f)
+#define APP_CHASSIS_SPEED_MAX_M_S 1.00f
+#define APP_CHASSIS_ACCEL_MAX_M_S2 0.75f
+#define APP_CHASSIS_CURRENT_MAX_A 2.0f
+#define APP_CHASSIS_SPEED_KP 3.0f
+#define APP_CHASSIS_SPEED_KI 0.1f
+#define APP_CHASSIS_FEEDBACK_TIMEOUT_MS 100U
+/* 用户所说第3、4通道，对应协议 ch2、ch3；ch4 是拨轮。 */
+#define APP_CHASSIS_FORWARD_DIRECTION 1.0f
+#define APP_CHASSIS_LEFT_DIRECTION (-1.0f)
 /* 练习默认值，必须与达妙上位机实际配置核对；不会修改电机参数。 */
 #define APP_YAW_CAN_HANDLE hcan1
 #define APP_YAW_CONTROL_ID 0x01U

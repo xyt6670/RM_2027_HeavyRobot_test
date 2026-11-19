@@ -892,6 +892,12 @@ void Class_Motor_DJI_C620::Init(CAN_HandleTypeDef *hcan, Enum_Motor_DJI_ID __CAN
     Gearbox_Rate = __Gearbox_Rate;
     Current_Max = __Current_Max;
     Tx_Data = allocate_tx_data(hcan, __CAN_Rx_ID);
+    Rx_Data = Struct_Motor_DJI_Rx_Data();
+    Has_Feedback = false;
+    Last_Rx_ms = 0U;
+    Motor_DJI_Status = Motor_DJI_Status_DISABLE;
+    Flag = Pre_Flag = 0U;
+    Stop();
 }
 
 /**
@@ -899,15 +905,41 @@ void Class_Motor_DJI_C620::Init(CAN_HandleTypeDef *hcan, Enum_Motor_DJI_ID __CAN
  *
  * @param Rx_Data 接收的数据
  */
-void Class_Motor_DJI_C620::CAN_RxCpltCallback(uint8_t *Rx_Data)
+void Class_Motor_DJI_C620::CAN_RxCpltCallback(uint8_t *data)
 {
-    // 调用者应先确认该电机的反馈ID、帧类型与DLC=8，再分发到此处。
-    // 原库形参 Rx_Data 未使用！Data_Process 从绑定的 CAN 管理对象中读取同一帧。
-    // 因此不能随便传一段测试字节就期待解析它；这是当前库的实际耦合关系。
-    // 滑动窗口, 判断电机是否在线
-    Flag += 1;
+    // 分发者已经检查标准数据帧、ID和DLC；这里只解析传入的帧。
+    if (data == nullptr || (((uint32_t)data[0] << 8) | data[1]) >= 8192U) return;
+    Data_Process(data);
+    Last_Rx_ms = HAL_GetTick();
+    Has_Feedback = true;
+    Motor_DJI_Status = Motor_DJI_Status_ENABLE;
+    ++Flag;
+}
 
-    Data_Process();
+void Class_Motor_DJI_C620::GetSnapshot(Struct_Motor_DJI_C620_Feedback &feedback)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    feedback.data = Rx_Data;
+    feedback.last_rx_ms = Last_Rx_ms;
+    feedback.has_feedback = Has_Feedback;
+    __set_PRIMASK(primask);
+}
+
+void Class_Motor_DJI_C620::Stop()
+{
+    Target_Angle = Target_Omega = Target_Current = 0.0f;
+    Feedforward_Omega = Feedforward_Current = Out = 0.0f;
+    PID_Angle.Reset();
+    PID_Omega.Reset();
+    if (Tx_Data != nullptr) Output();
+}
+
+uint8_t DJI_C620_SendGroup_1_4(CAN_HandleTypeDef *hcan)
+{
+    if (hcan == &hcan1) return CAN_Send_Data(hcan, 0x200U, CAN1_0x200_Tx_Data, 8U);
+    if (hcan == &hcan2) return CAN_Send_Data(hcan, 0x200U, CAN2_0x200_Tx_Data, 8U);
+    return HAL_ERROR;
 }
 
 /**
@@ -984,17 +1016,12 @@ void Class_Motor_DJI_C620::TIM_Power_Limit_After_Calculate_PeriodElapsedCallback
  * @brief 数据处理过程
  *
  */
-void Class_Motor_DJI_C620::Data_Process()
+void Class_Motor_DJI_C620::Data_Process(const uint8_t *data)
 {
-    // 由上面的 C620::CAN_RxCpltCallback 调用；当前在 CAN 接收中断内同步解析。
-    // CAN_Manage_Object->Rx_Buffer.Data 是 drv_can 刚填写的原始八字节。
-    // 本对象的 Rx_Data（无箭头）则是解析后的角度、速度等，二者不是同一个结构体。
-    // 下方强制转换只是把同一地址按协议结构体解释，没有复制数据或自动转换字节序。
-    // 数据处理过程
     int16_t delta_encoder;
     uint16_t tmp_encoder;  
     int16_t tmp_omega, tmp_current;
-    Struct_Motor_DJI_CAN_Rx_Data *tmp_buffer = (Struct_Motor_DJI_CAN_Rx_Data *) CAN_Manage_Object->Rx_Buffer.Data;
+    const Struct_Motor_DJI_CAN_Rx_Data *tmp_buffer = (const Struct_Motor_DJI_CAN_Rx_Data *) data;
 
     // 处理大小端
     Math_Endian_Reverse_16((void *) &tmp_buffer->Encoder_Reverse, (void *) &tmp_encoder);
@@ -1002,6 +1029,7 @@ void Class_Motor_DJI_C620::Data_Process()
     Math_Endian_Reverse_16((void *) &tmp_buffer->Current_Reverse, (void *) &tmp_current);
 
     // 计算圈数与总编码器值
+    if (!Has_Feedback) Rx_Data.Pre_Encoder = tmp_encoder;
     delta_encoder = tmp_encoder - Rx_Data.Pre_Encoder;
     if (delta_encoder < -Encoder_Num_Per_Round / 2)
     {
@@ -1032,6 +1060,9 @@ void Class_Motor_DJI_C620::Data_Process()
  */
 void Class_Motor_DJI_C620::PID_Calculate()
 {
+    Struct_Motor_DJI_C620_Feedback feedback;
+    GetSnapshot(feedback);
+
     // 调用者：本类 TIM_Calculate_PeriodElapsedCallback。
     // CURRENT：直接用目标电流；OMEGA：速度PID产生电流；ANGLE：角度PID先产生目标速度。
     // 在 OMEGA/ANGLE 分支中，PID_Omega.TIM_Calculate... 跳转到 control_alg_pid.cpp。
@@ -1045,7 +1076,7 @@ void Class_Motor_DJI_C620::PID_Calculate()
     case (Motor_DJI_Control_Method_OMEGA):
     {
         PID_Omega.Set_Target(Target_Omega + Feedforward_Omega);
-        PID_Omega.Set_Now(Rx_Data.Now_Omega);
+        PID_Omega.Set_Now(feedback.data.Now_Omega);
         PID_Omega.TIM_Calculate_PeriodElapsedCallback();
 
         Target_Current = PID_Omega.Get_Out();
@@ -1055,13 +1086,13 @@ void Class_Motor_DJI_C620::PID_Calculate()
     case (Motor_DJI_Control_Method_ANGLE):
     {
         PID_Angle.Set_Target(Target_Angle);
-        PID_Angle.Set_Now(Rx_Data.Now_Angle);
+        PID_Angle.Set_Now(feedback.data.Now_Angle);
         PID_Angle.TIM_Calculate_PeriodElapsedCallback();
 
         Target_Omega = PID_Angle.Get_Out();
 
         PID_Omega.Set_Target(Target_Omega + Feedforward_Omega);
-        PID_Omega.Set_Now(Rx_Data.Now_Omega);
+        PID_Omega.Set_Now(feedback.data.Now_Omega);
         PID_Omega.TIM_Calculate_PeriodElapsedCallback();
 
         Target_Current = PID_Omega.Get_Out();

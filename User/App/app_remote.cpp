@@ -16,6 +16,32 @@ static float MapChannel(uint16_t raw)
            (float)(magnitude - REMOTE_DEADZONE) / (float)(660 - REMOTE_DEADZONE);
 }
 
+void App_Remote_Update(Chassis_Command &command)
+{
+    command = Chassis_Command();
+    if (remote_device == nullptr) return;
+    Struct_DR16_State state;
+    remote_device->Update();
+    remote_device->GetSnapshot(state);
+    if (!state.status.online) { armed = false; return; }
+
+    // 第3、4通道是协议ch2/ch3；ch4为拨轮。轴方向可在app_config.h调整。
+    float forward = APP_CHASSIS_FORWARD_DIRECTION * MapChannel(state.data.rc.ch3);
+    float left = APP_CHASSIS_LEFT_DIRECTION * MapChannel(state.data.rc.ch2);
+    bool neutral = forward == 0.0f && left == 0.0f;
+    if (state.data.rc.s1 == 2U && neutral)
+    {
+        armed = true;
+        command.reset_requested = 1U;
+    }
+    if (armed && state.data.rc.s1 == 1U)
+    {
+        command.enabled = 1U;
+        command.vx_m_s = -forward * APP_CHASSIS_SPEED_MAX_M_S;
+        command.vy_m_s = -left * APP_CHASSIS_SPEED_MAX_M_S;
+    }
+}
+
 void App_Remote_Init(Class_DR16 &remote)
 {
     remote_device = &remote;
@@ -43,6 +69,6 @@ void App_Remote_Update(Gimbal_Command &command)
     if (armed && state.data.rc.s1 == 1U)
     {
         command.enabled = 1U;
-        command.yaw_rate_rad_s = APP_YAW_DIRECTION * stick * APP_YAW_RATE_MAX_RAD_S;// 云台偏航角速度，单位：弧度/秒
+        command.yaw_rate_rad_s = APP_YAW_DIRECTION * stick * APP_YAW_RATE_MAX_RAD_S;// 云台偏航角转换，单位：弧度/秒
     }
 }

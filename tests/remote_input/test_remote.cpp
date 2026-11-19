@@ -116,7 +116,12 @@ static uint8_t can_result=HAL_OK;
 static CAN_Call_Back routed_callback;
 void CAN_Init_With_Filters(CAN_HandleTypeDef *h,CAN_Call_Back cb,const uint16_t *ids,uint8_t count)
 {
+#if APP_LAB_TARGET == APP_LAB_CHASSIS
+    CHECK(h==&hcan1 && count==4 && cb!=nullptr);
+    for (unsigned i=0;i<4;++i) CHECK(ids[i]==0x201U+i);
+#else
     CHECK(h==&hcan1 && count==1 && ids[0]==APP_YAW_FEEDBACK_ID && cb!=nullptr);
+#endif
     CAN1_Manage_Object.CAN_Handler=h; routed_callback=cb;
 }
 uint8_t CAN_Send_Data(CAN_HandleTypeDef *h,uint16_t id,uint8_t *data,uint16_t length)
@@ -287,4 +292,5 @@ int main()
 {
     test_device();test_dm_and_control();test_app_and_bsp();
     std::printf("PASS: %u checks; DR16 + DM Normal + App/Gimbal + UART BSP; mock CAN/HAL, no hardware.\n",checks);
+    return 0;
 }
